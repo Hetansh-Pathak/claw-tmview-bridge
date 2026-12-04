@@ -1,0 +1,135 @@
+# TMview Live Data Bridge
+
+A small API that serves **live** trade mark search results from
+[TMview](https://www.tmdn.org/tmview/) as JSON. Every call fetches from TMview at that
+moment, and every outbound request leaves through a **rotating proxy pool**: never
+from the cloud provider's own IP.
+
+| Endpoint | What it does |
+|---|---|
+| `GET /search?q=<term>&page=<n>` | Live TMview search ("contains" match), 30 rows a page, `page` defaults to 1 |
+| `GET /health` | `{"status": "ok", "egress_ip": "<proxy exit IP>"}`, found through the same proxy path (does not call TMview) |
+
+Live URL: _added after deployment_ (see `WRITEUP.md`).
+
+## Example
+
+```
+GET /search?q=nike&page=1
+```
+```json
+{
+  "query": "nike",
+  "page": 1,
+  "total_results": 15997,
+  "count": 30,
+  "results": [
+    {
+      "name": "NIKE",
+      "office": "CR",
+      "status": "Registered",
+      "application_number": "2002-000163",
+      "nice_classes": [9],
+      "applicant": "NIKE INNOVATE C.V.",
+      "application_date": "2002-01-10",
+      "st13": "CR500002002000163",
+      "source_url": "https://www.tmdn.org/tmdsview-cdc/trademark/data/CR500002002000163"
+    }
+  ],
+  "egress_ip": "<proxy exit IP>",
+  "fetched_live_at": "2026-12-04T08:15:02.123Z"
+}
+```
+(`results` shortened to one row; the values are what TMview returned for "nike" on 4 Dec 2026.)
+
+Errors are JSON too: `{"error": {"code": "...", "message": "..."}}` with 400 (bad
+input), 502 (TMview unreachable or its firewall rejected us), 503 (no proxy configured,
+or TMview rate limited us: with `Retry-After`).
+
+## How it works
+
+```
+caller ─► API Gateway (2 req/s, burst 5) ─► Lambda
+                                              │ picks ONE proxy (round robin)
+                                              ├─► GET  tmdn.org/tmview/            (once per proxy per 10 min: session cookies)
+                                              ├─► POST tmdn.org/tmview/api/search/results?translate=true   (≥1 s apart)
+                                              └─► GET  api.ipify.org               (same proxy → egress_ip)
+```
+
+* **The data endpoint.** The TMview page is an Angular app; the results come from a
+  separate JSON call, `POST /tmview/api/search/results?translate=true`, found in the
+  browser's Network tab. `src/tmview_bridge/tmview.py` makes that same call.
+* **One proxy per request.** Session priming, the search and the IP echo all go through
+  the same proxy, so `egress_ip` is the IP TMview really saw. The next request uses the
+  next proxy (rotation). A failed proxy is skipped for 60 s.
+* **Retries are limited.** At most one retry, through a different proxy, and only when the
+  proxy failed or TMview's firewall rejected that IP. A 429 is never retried through
+  another IP (that would dodge TMview's rate limit): we answer 503 with `Retry-After`.
+  5xx from TMview is not retried either.
+* **Fails closed.** With no proxy configured the service refuses to call TMview.
+* **Nothing is cached or stored.** Results go straight from TMview to the caller.
+  Logs hold only route, status, timing, row count and the proxy's host, never the query
+  text or the results.
+
+## Configuration
+
+Everything is an environment variable; see [`env.example`](env.example).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PROXY_URLS` / `PROXY_FILE` / `PROXY_SECRET_ID` | none | The proxy list: inline, a git-ignored file, or a Secrets Manager secret (AWS) |
+| `PROXY_ROTATION` | `round_robin` | or `random` |
+| `REQUIRE_PROXY` | `true` | refuse to call TMview without a proxy |
+| `PROXY_COOLDOWN_SECONDS` / `MAX_ATTEMPTS` | `60` / `2` | skip a failed proxy; proxies tried per request |
+| `TMVIEW_MIN_INTERVAL_SECONDS` | `1.0` | minimum gap between two TMview requests from one instance |
+| `TMVIEW_TIMEOUT_SECONDS` | `20` | per outbound request |
+| `TMVIEW_PRIME_SESSION` / `TMVIEW_SESSION_TTL_SECONDS` | `true` / `600` | load the TMview page once per proxy and reuse its cookies |
+| `TMVIEW_USER_AGENT` / `TMVIEW_EXTRA_HEADERS` | identifying UA / none | request headers |
+| `TMVIEW_PAGE_SIZE` / `MAX_PAGE` | `30` / `1000` | page size sent to TMview; highest page accepted |
+
+Proxy entries can be `http://user:pass@host:port` or `host:port:user:pass` (the format
+proxy providers' download lists use).
+
+## Run it locally
+
+Python 3.11+ and nothing else (standard library only).
+
+```powershell
+copy env.example .env        # then put your proxies in proxies.txt (git-ignored) or PROXY_URLS
+python run_local.py          # http://127.0.0.1:8000/health
+python -m unittest discover -s tests -t .
+```
+
+The tests use fake transports and synthetic rows: they never call TMview.
+
+## Deploy to AWS (Lambda + API Gateway)
+
+Needs the AWS CLI and AWS SAM CLI, signed in to your AWS account.
+
+```powershell
+# 1. Put the proxy list in Secrets Manager (from the git-ignored file; it never enters the repo)
+aws secretsmanager create-secret --region eu-central-1 --name tmview-bridge/proxies --secret-string file://proxies.txt
+
+# 2. Deploy (prints ApiUrl, SearchExample and HealthUrl)
+sam deploy --guided --region eu-central-1 --stack-name tmview-bridge --resolve-s3 --capabilities CAPABILITY_IAM --parameter-overrides ProxySecretArn=<ARN printed by step 1>
+```
+
+`template.yaml` creates the HTTP API (rate limited), the function (Python 3.13, arm64,
+29 s timeout), a role that may read only that one secret, and a 7-day log group.
+Region `eu-central-1` is close to TMview's servers in the EU.
+
+## Layout
+
+```
+src/tmview_bridge/
+  tmview.py      the TMview request (URL, headers, body), firewall-page detection
+  service.py     /search and /health: proxy choice, retry rules, egress IP
+  proxy.py       proxy pool, rotation, cooldown, credential masking
+  transport.py   urllib through one proxy, one cookie jar per proxy
+  mapping.py     TMview JSON -> response shape
+  api.py         routing and input validation
+  aws_lambda.py  Lambda handler, proxy list from Secrets Manager
+  server.py      local server
+template.yaml    AWS SAM template
+scripts/evidence.py  direct vs proxy comparison for the write-up (a few requests)
+```

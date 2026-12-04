@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  TMview live data bridge. GET /search and GET /health on API Gateway (HTTP API) + Lambda.
+  Outbound calls leave through a rotating proxy pool read from Secrets Manager.
+
+Parameters:
+  ProxySecretArn:
+    Type: String
+    Description: ARN of the Secrets Manager secret that holds the proxy list (one proxy per line, or JSON {"proxy_urls":[...]}).
+  ReservedConcurrency:
+    Type: Number
+    Default: 0
+    Description: >
+      Caps parallel Lambdas, so parallel calls to TMview are capped too. 0 = not set
+      (new AWS accounts with a concurrency limit of 10 cannot reserve any).
+
+Conditions:
+  HasReservedConcurrency: !Not [!Equals [!Ref ReservedConcurrency, 0]]
+
+Resources:
+  BridgeApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      # Our own front door is rate limited, so callers cannot push TMview hard through us.
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 2
+        ThrottlingBurstLimit: 5
+
+  BridgeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: tmview_bridge.aws_lambda.handler
+      Runtime: python3.13
+      Architectures: [arm64]
+      MemorySize: 256
+      Timeout: 29 # API Gateway HTTP APIs give up at 30 s
+      ReservedConcurrentExecutions: !If [HasReservedConcurrency, !Ref ReservedConcurrency, !Ref AWS::NoValue]
+      Environment:
+        Variables:
+          PROXY_SECRET_ID: !Ref ProxySecretArn
+          PROXY_ROTATION: round_robin
+          REQUIRE_PROXY: "true"
+          TMVIEW_MIN_INTERVAL_SECONDS: "1.0"
+          TMVIEW_TIMEOUT_SECONDS: "20"
+          TMVIEW_PRIME_SESSION: "true"
+          LOG_LEVEL: INFO
+      Policies:
+        - AWSSecretsManagerGetSecretValuePolicy:
+            SecretArn: !Ref ProxySecretArn
+      Events:
+        Search:
+          Type: HttpApi
+          Properties: { ApiId: !Ref BridgeApi, Path: /search, Method: GET }
+        Health:
+          Type: HttpApi
+          Properties: { ApiId: !Ref BridgeApi, Path: /health, Method: GET }
+        Root:
+          Type: HttpApi
+          Properties: { ApiId: !Ref BridgeApi, Path: /, Method: GET }
+
+  BridgeLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${BridgeFunction}
+      RetentionInDays: 7 # logs hold no query text, but keep them short anyway
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the API
+    Value: !Sub https://${BridgeApi}.execute-api.${AWS::Region}.amazonaws.com
+  SearchExample:
+    Value: !Sub https://${BridgeApi}.execute-api.${AWS::Region}.amazonaws.com/search?q=nike&page=1
+  HealthUrl:
+    Value: !Sub https://${BridgeApi}.execute-api.${AWS::Region}.amazonaws.com/health
