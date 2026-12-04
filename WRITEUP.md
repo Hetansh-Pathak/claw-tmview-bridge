@@ -52,16 +52,19 @@ Smaller fixes: `applicantName` is a list (joined with "; "), `niceClass` can be 
 
 ## c. Proxy
 
-⟨TO FILL: provider⟩, a list of static exit IPs: each proxy keeps one IP, so the IP I report is
-provably the one TMview saw. **Rotation:** round robin with a random start per Lambda
+Webshare's free plan: 10 static datacenter proxies, chosen because each keeps one exit IP, so
+the IP I report is provably the one TMview saw (a provider's rotating gateway can switch IP
+between two connections), and it needed no card. **Rotation:** round robin with a random start per Lambda
 container; each inbound request uses ONE proxy for the session GET, the search and the IP echo
 (`api.ipify.org`, fallback `icanhazip.com`); the next request moves on. A proxy that fails to
 connect rests 60 s and the request tries one other proxy. Nothing else is retried: not a
 firewall block (another IP gets the same answer), not a 429 (rotating around a rate limit is
 dodging it; we return 503 + `Retry-After`), not a 5xx. With no proxy the service refuses to
-call TMview at all. **Evidence:** ⟨TO FILL: three `/health` calls with different IPs⟩; direct
-from home the egress was `152.59.x.x` (my ISP) and via the pool ⟨TO FILL⟩: both rejected the
-same way, which is how I know the block is about the client.
+call TMview at all. **Evidence:** three `/health` calls in a row exited from `104.239.107.47`,
+`23.27.208.120` and `45.38.107.97`. The same search sent direct from home (egress `152.59.x.x`)
+and via the pool (egress `104.164.49.38`) was rejected the same way (support IDs
+…258569366 and …264530129): the block is about the client, not the IP. ⟨TO FILL: Lambda's
+own IP vs `egress_ip`⟩
 
 ## d. Deployment and secrets
 
