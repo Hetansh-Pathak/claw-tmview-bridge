@@ -63,8 +63,7 @@ dodging it; we return 503 + `Retry-After`), not a 5xx. With no proxy the service
 call TMview at all. **Evidence:** three `/health` calls in a row exited from `104.239.107.47`,
 `23.27.208.120` and `45.38.107.97`. The same search sent direct from home (egress `152.59.x.x`)
 and via the pool (egress `104.164.49.38`) was rejected the same way (support IDs
-…258569366 and …264530129): the block is about the client, not the IP. ⟨TO FILL: Lambda's
-own IP vs `egress_ip`⟩
+…258569366 and …264530129): the block is about the client, not the IP.
 
 ## d. Deployment and secrets
 
