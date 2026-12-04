@@ -35,9 +35,11 @@ is involved; all data is public.
 A bare server-side POST (no cookies, Python's default User-Agent) came back **HTTP 200
 with an HTML "Request Rejected … support ID" page** from TMview's F5 firewall, not JSON.
 Two lessons: the status code cannot be trusted, so the client detects that page and
-treats it as "blocked" (retry once on a different proxy, else 502); and the request must
-look like the web app's. ⟨TO FILL: what made it pass: session priming / headers, with
-the result⟩. Smaller fixes: `applicantName` is a list (joined with "; "), `niceClass` is
+treats it as "blocked" (retry once on a different proxy, else 502). Next I did what a
+browser does: load `/tmview/` first, then search with that session's cookies. The page
+loaded, but the search was still rejected (support ID 2174310248258569366), from the same
+home connection on which my browser had just received results. So the firewall judges the
+client, not the IP: a proxy alone cannot fix it. ⟨TO FILL: decision and why⟩. Smaller fixes: `applicantName` is a list (joined with "; "), `niceClass` is
 sometimes missing (→ `[]`), dates come as `2002-01-10T12:00:00.000Z` (→ `2002-01-10`).
 
 ## c. Proxy
