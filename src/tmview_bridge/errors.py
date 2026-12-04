@@ -5,6 +5,8 @@ Messages never contain proxy credentials or upstream response bodies.
 
 from __future__ import annotations
 
+from typing import Any
+
 
 class BridgeError(Exception):
     status = 500
@@ -14,6 +16,8 @@ class BridgeError(Exception):
         super().__init__(message)
         self.message = message
         self.retry_after = retry_after
+        # Extra public fields for the error response, e.g. the egress IP of a live attempt.
+        self.context: dict[str, Any] = {}
 
 
 class BadRequest(BridgeError):

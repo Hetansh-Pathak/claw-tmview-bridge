@@ -54,12 +54,20 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(ips, ["203.0.113.1", "203.0.113.2", "203.0.113.1"])
         self.assertEqual(a.urls().count(HOME_URL), 1)  # primed once, then cookies reused
 
-    def test_firewall_block_retries_once_on_the_next_proxy(self):
+    def test_firewall_block_is_reported_not_retried(self):
         a = FakeTransport("203.0.113.1", search=lambda: html_response(WAF_PAGE))
         b = FakeTransport("203.0.113.2")
+        with self.assertRaises(UpstreamBlocked) as ctx:
+            make_service({A: a, B: b}).search("example", 1)
+        self.assertEqual(b.calls, [])  # another IP would get the same answer
+        self.assertEqual(ctx.exception.context["egress_ip"], "203.0.113.1")
+        self.assertIn("does not disguise", ctx.exception.message)
+
+    def test_dead_proxy_moves_to_the_next_proxy(self):
+        a = FakeTransport("203.0.113.1", search=lambda: TransportError("Connection failed: refused"))
+        b = FakeTransport("203.0.113.2")
         service = make_service({A: a, B: b})
-        result = service.search("example", 1)
-        self.assertEqual(result["egress_ip"], "203.0.113.2")
+        self.assertEqual(service.search("example", 1)["egress_ip"], "203.0.113.2")
         self.assertGreater(service.pool.proxies[0].cooldown_until, 0)
 
     def test_dead_proxy_retries_once_then_gives_up(self):
@@ -129,11 +137,15 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(headers["Retry-After"], "20")
         self.assertEqual(json.loads(body)["error"]["code"], "upstream_rate_limited")
 
-    def test_blocked_on_every_proxy_is_a_502(self):
+    def test_blocked_is_a_502_that_shows_the_live_attempt(self):
         a = FakeTransport("203.0.113.1", search=lambda: html_response(WAF_PAGE))
-        status, _, body = handle_request(lambda: make_service({A: a}), "GET", "/search", {"q": "x"})
+        status, _, body = handle_request(lambda: make_service({A: a}), "GET", "/search", {"q": "x", "page": "2"})
         self.assertEqual(status, 502)
-        self.assertEqual(json.loads(body)["error"]["code"], UpstreamBlocked.code)
+        data = json.loads(body)
+        self.assertEqual(list(data), ["query", "page", "error", "egress_ip", "fetched_live_at"])
+        self.assertEqual((data["query"], data["page"]), ("x", 2))
+        self.assertEqual(data["error"]["code"], UpstreamBlocked.code)
+        self.assertEqual(data["egress_ip"], "203.0.113.1")
 
 
 class LambdaTest(unittest.TestCase):

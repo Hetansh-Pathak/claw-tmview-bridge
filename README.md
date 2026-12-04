@@ -12,7 +12,28 @@ from the cloud provider's own IP.
 
 Live URL: _added after deployment_ (see `WRITEUP.md`).
 
-## Example
+> **Status.** `/health` works through the proxy pool. `/search` sends the real TMview request
+> live on every call, but TMview's firewall (F5) rejects requests that do not come from its own
+> web app, and EUIPO's terms opt out of scraping by automated tools. This bridge does not
+> disguise itself to get past that, so today `/search` answers with the rejection (below), not
+> results. The full reasoning is in [`WRITEUP.md`](WRITEUP.md), section b.
+
+## What `/search` returns today
+
+```json
+{
+  "query": "nike",
+  "page": 1,
+  "error": {
+    "code": "upstream_blocked",
+    "message": "TMview's firewall rejected the request (support ID 2174310248258569366). This bridge does not disguise its requests to get past it."
+  },
+  "egress_ip": "<proxy exit IP>",
+  "fetched_live_at": "2026-12-04T08:15:02.123Z"
+}
+```
+
+## The shape it returns when TMview answers
 
 ```
 GET /search?q=nike&page=1
@@ -40,9 +61,11 @@ GET /search?q=nike&page=1
   "fetched_live_at": "2026-12-04T08:15:02.123Z"
 }
 ```
-(`results` shortened to one row; the values are what TMview returned for "nike" on 4 Dec 2026.)
+(`results` shortened to one row. The values are what TMview's JSON held for "nike" in my
+browser on 4 Dec 2026, mapped by `mapping.py`; this server has not received them itself.)
 
-Errors are JSON too: `{"error": {"code": "...", "message": "..."}}` with 400 (bad
+Errors are JSON too: `{"error": {"code": "...", "message": "..."}}`, plus `query`, `page`,
+`egress_ip` and `fetched_live_at` when a live TMview attempt was made. Statuses: 400 (bad
 input), 502 (TMview unreachable or its firewall rejected us), 503 (no proxy configured,
 or TMview rate limited us: with `Retry-After`).
 
@@ -63,9 +86,10 @@ caller ─► API Gateway (2 req/s, burst 5) ─► Lambda
   the same proxy, so `egress_ip` is the IP TMview really saw. The next request uses the
   next proxy (rotation). A failed proxy is skipped for 60 s.
 * **Retries are limited.** At most one retry, through a different proxy, and only when the
-  proxy failed or TMview's firewall rejected that IP. A 429 is never retried through
-  another IP (that would dodge TMview's rate limit): we answer 503 with `Retry-After`.
-  5xx from TMview is not retried either.
+  proxy itself failed to connect. A firewall block is not retried (it judges the client,
+  not the IP, so another IP gets the same answer). A 429 is never retried through another
+  IP (that would dodge TMview's rate limit): we answer 503 with `Retry-After`. 5xx from
+  TMview is not retried either.
 * **Fails closed.** With no proxy configured the service refuses to call TMview.
 * **Nothing is cached or stored.** Results go straight from TMview to the caller.
   Logs hold only route, status, timing, row count and the proxy's host, never the query

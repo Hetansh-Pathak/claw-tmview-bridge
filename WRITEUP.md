@@ -1,14 +1,16 @@
 # TMview Live Data Bridge: write-up
 
-> Lines marked ⟨TO FILL⟩ are filled in only after the live test; nothing here is claimed before it is checked.
+**Live:** `⟨TO FILL: https://…/search?q=nike&page=1⟩` · `⟨TO FILL: https://…/health⟩` · **Code:** `⟨TO FILL⟩`
 
-**Live:** `⟨TO FILL: https://…/search?q=nike&page=1⟩` · `⟨TO FILL: https://…/health⟩` · Code: `⟨TO FILL: GitHub link⟩`
+**Status, plainly:** `/health` works through a rotating proxy pool. `/search` sends the live
+TMview request through the proxy on every call, but TMview's firewall rejects it. I chose not
+to disguise my client to get past that firewall (section b), so `/search` returns an honest
+502 with TMview's support ID, the egress IP and the time, not trade marks.
 
 ## a. How I found the data endpoint
 
-I opened TMview, searched `nike`, and watched DevTools → Network (Fetch/XHR). The page
-itself is an Angular shell; the results arrive from a separate JSON call (the filter
-panels and thumbnails are other calls beside it):
+I searched `nike` on TMview with DevTools → Network (Fetch/XHR) open. The page is an Angular
+shell; the results come from a separate JSON call (filter panels and thumbnails are others):
 
 ```
 POST https://www.tmdn.org/tmview/api/search/results?translate=true
@@ -21,60 +23,65 @@ Content-Type: application/json; charset=utf-8
    "page":1,"totalPages":534,"totalResults":15997}
 ```
 
-`criteria: "C"` is the "Contains" option; `page`/`pageSize` are sent as strings, as the app
-does; changing `page` in the page's URL showed the same call with `"page":"2"`. My server
-sends the same request, asking only for the fields it returns, plus `User-Agent`,
-`Accept-Language` and `Accept-Encoding: gzip`. Cookies: the browser carried `session_id`,
-`traefik_persistence`/`sticky-cookie` (load-balancer stickiness) and `TS0…` cookies (F5
-BIG-IP firewall). My server gets them the way a browser does, one `GET /tmview/` per
-proxy, and reuses that proxy's cookie jar for 10 minutes. No login, token or captcha
-is involved; all data is public.
+`criteria:"C"` is "Contains"; `page`/`pageSize` are strings, as the app sends them; changing
+the page in the URL showed the same call with `"page":"2"`. The browser also carried cookies:
+`session_id`, `traefik_persistence`/`sticky-cookie` (load balancer) and `TS0…` (F5 BIG-IP).
+My server sends this same request (asking only for the fields it returns) with an identifying
+`User-Agent`, after one `GET /tmview/` per proxy for the session cookies, reused for 10 minutes.
 
-## b. What broke first and how I fixed it
+## b. What broke first, and where I stopped
 
-A bare server-side POST (no cookies, Python's default User-Agent) came back **HTTP 200
-with an HTML "Request Rejected … support ID" page** from TMview's F5 firewall, not JSON.
-Two lessons: the status code cannot be trusted, so the client detects that page and
-treats it as "blocked" (retry once on a different proxy, else 502). Next I did what a
-browser does: load `/tmview/` first, then search with that session's cookies. The page
-loaded, but the search was still rejected (support ID 2174310248258569366), from the same
-home connection on which my browser had just received results. So the firewall judges the
-client, not the IP: a proxy alone cannot fix it. ⟨TO FILL: decision and why⟩. Smaller fixes: `applicantName` is a list (joined with "; "), `niceClass` is
-sometimes missing (→ `[]`), dates come as `2002-01-10T12:00:00.000Z` (→ `2002-01-10`).
+1. A bare server POST got **HTTP 200 with an HTML "Request Rejected … support ID" page** from
+   the F5 firewall, not JSON. So the status code can't be trusted: the client detects that
+   page and reports `upstream_blocked`.
+2. I then did what a browser does: load `/tmview/` first, search with that session. The page
+   loaded; the search was still rejected (support ID 2174310248258569366), **from the same
+   home connection on which my browser had just received results**. The firewall judges the
+   client, not the IP, so a proxy alone cannot fix it.
+3. The remaining step was to disguise the script as a browser. Before that I read the terms
+   TMview links to ([EUIPO legal notice](https://www.euipn.org/en/info/legal-notices)):
+   access is "for consultation"; EUIPO opts out of text and data mining and web scraping
+   by bots or other automated processes (Art. 4(3) Directive (EU) 2019/790,
+   `TDM-RESERVATION: 1`); the research allowance requires respecting its security measures;
+   extracting substantial parts is forbidden. The firewall is such a measure, so I stopped
+   there. The bridge still makes the real request honestly, once per call, and shows the
+   result. If Claw holds EUIPO's permission, only `tmview.py` would change.
+
+Smaller fixes: `applicantName` is a list (joined with "; "), `niceClass` can be missing
+(`[]`), dates arrive as `2002-01-10T12:00:00.000Z` (returned as `2002-01-10`).
 
 ## c. Proxy
 
-⟨TO FILL: provider and plan⟩: a list of static exit IPs, chosen because each proxy keeps
-one IP, so the IP I report is provably the one TMview saw. **Rotation:** round robin over
-the pool with a random start per Lambda container; each inbound request uses ONE proxy
-for the session GET, the search and the IP echo (`api.ipify.org`, fallback
-`icanhazip.com`), and the next request moves on. A failing proxy rests 60 s. One retry
-at most, on a different proxy, only for proxy failures or firewall blocks. I deliberately
-do **not** rotate around a 429: that would be dodging TMview's rate limit, so the API
-returns 503 with `Retry-After`. With no proxy the service refuses to call TMview at all.
-**Evidence:** ⟨TO FILL: three `/health` calls showing different exit IPs; the same
-search direct vs via proxy from `scripts/evidence.py`; Lambda's own IP vs `egress_ip`⟩.
+⟨TO FILL: provider⟩, a list of static exit IPs: each proxy keeps one IP, so the IP I report is
+provably the one TMview saw. **Rotation:** round robin with a random start per Lambda
+container; each inbound request uses ONE proxy for the session GET, the search and the IP echo
+(`api.ipify.org`, fallback `icanhazip.com`); the next request moves on. A proxy that fails to
+connect rests 60 s and the request tries one other proxy. Nothing else is retried: not a
+firewall block (another IP gets the same answer), not a 429 (rotating around a rate limit is
+dodging it; we return 503 + `Retry-After`), not a 5xx. With no proxy the service refuses to
+call TMview at all. **Evidence:** ⟨TO FILL: three `/health` calls with different IPs⟩; direct
+from home the egress was `152.59.x.x` (my ISP) and via the pool ⟨TO FILL⟩: both rejected the
+same way, which is how I know the block is about the client.
 
 ## d. Deployment and secrets
 
 AWS Lambda (Python 3.13, arm64, standard library only) behind an API Gateway HTTP API,
-defined in `template.yaml` (SAM), region eu-central-1 (close to TMview). The proxy list
-lives in **Secrets Manager**; the function's role may read only that one secret, and
-reads it once per container. Nothing secret is in the repo (`.env` and `proxies*.txt`
-are git-ignored) or in plain environment variables, and logs show a proxy only as
-`host:port`. Politeness is enforced in layers: API Gateway throttle (2 req/s, burst 5),
-at least 1 s between TMview requests per instance, page size 30 like the UI, only the
-needed fields, gzip, and session reuse. Logs keep no query text or results (7-day retention).
+defined in `template.yaml` (SAM), eu-central-1 (near TMview). The proxy list lives in
+**Secrets Manager**; the function's role may read only that secret, once per container.
+Nothing secret is in the repo (`.env`, `proxies*.txt` git-ignored) or in plain environment
+variables; logs show a proxy only as `host:port`. Politeness in layers: API Gateway throttle
+(2 req/s, burst 5), ≥1 s between TMview requests per instance, one attempt per call, page
+size 30 like the UI, only needed fields, gzip, session reuse. Logs keep no query text or
+results; 7-day retention.
 
-## e. Limitations and what I would do next
+## e. Limitations, and what I would do next
 
-- The 1 s gap is per Lambda instance, not global; next: a shared token bucket
-  (DynamoDB) or reserved concurrency of 1–2 (new AWS accounts cannot reserve any).
-- Datacenter proxies may be blocked by TMview's firewall later; I would add a
-  residential pool behind the same interface and watch the block rate.
-- Each search costs one extra IP-echo call; with static proxies it could be cached per proxy.
-- The session priming depends on TMview's current cookie behaviour and could change.
-- Only the "Contains" search, no filters or sorting; `MAX_PAGE` is 1000.
-- No live test in CI on purpose (it would hit TMview on every push); the 34 unit tests
-  use fake transports and synthetic rows.
-- ⟨TO FILL: anything not finished⟩
+- **`/search` returns no results**, for the reason in b. The mapping, pagination and response
+  shape are built and unit-tested against TMview's real field names (seen in my browser), but
+  not proven end to end from the server. That is the main gap.
+- Next, the legitimate routes: ask EUIPO for permission, or use EUIPO's official Trademark
+  search API for EU marks (OAuth, approval-gated; it does not cover the national registers).
+- The 1 s gap is per instance, not global: a shared token bucket would fix that.
+- Datacenter proxies; each search spends one extra IP-echo call (cacheable for static proxies).
+- No live test in CI on purpose (it would send requests to TMview on every push); 35 unit
+  tests use fake transports and synthetic rows.

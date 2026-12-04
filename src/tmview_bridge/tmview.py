@@ -75,7 +75,10 @@ def parse_search_response(resp: HttpResponse) -> dict[str, Any]:
     if is_waf_rejection(resp):
         support_id = waf_support_id(resp)
         suffix = f" (support ID {support_id})" if support_id else ""
-        raise UpstreamBlocked(f"TMview's firewall rejected the request{suffix}.")
+        raise UpstreamBlocked(
+            f"TMview's firewall rejected the request{suffix}. "
+            "This bridge does not disguise its requests to get past it."
+        )
     if resp.status != 200:
         raise UpstreamError(f"TMview returned HTTP {resp.status}.")
     try:

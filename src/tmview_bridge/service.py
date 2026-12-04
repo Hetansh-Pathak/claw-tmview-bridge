@@ -17,7 +17,6 @@ from .errors import (
     EgressLookupError,
     ProxyNotConfigured,
     TransportError,
-    UpstreamBlocked,
     UpstreamError,
     UpstreamRateLimited,
 )
@@ -29,9 +28,10 @@ from .transport import Transport, UrllibTransport
 
 log = logging.getLogger("tmview_bridge")
 
-# Worth one more try through a DIFFERENT proxy: the proxy failed, or TMview's firewall
-# rejected that IP. Not retried: 429 (we back off) and 5xx (TMview itself is struggling).
-RETRY_ON_NEXT_PROXY = (TransportError, UpstreamBlocked)
+# Worth one more try through a DIFFERENT proxy: only "the proxy itself failed".
+# Not retried: a firewall block (it judges the client, not the IP, so another IP gets the
+# same answer and TMview gets twice the requests), 429 (we back off) and 5xx (TMview is struggling).
+RETRY_ON_NEXT_PROXY = (TransportError,)
 
 
 def utc_now_iso() -> str:
@@ -147,9 +147,13 @@ class BridgeService:
                 egress_job = executor.submit(self._egress_ip_or_none, transport)
                 try:
                     data = self.client.search(transport, query, page)
-                except UpstreamRateLimited:
-                    self.pool.report_failure(proxy)
-                    self._log(event="search_rate_limited", route=self._label(proxy), attempt=attempt)
+                except UpstreamError as exc:
+                    # TMview answered, but not with results. Show the caller that the attempt was
+                    # live and which IP it left from; do not try again through another proxy.
+                    if isinstance(exc, UpstreamRateLimited):
+                        self.pool.report_failure(proxy)
+                    exc.context = {"egress_ip": egress_job.result(), "fetched_live_at": self._now_iso()}
+                    self._log(event="search_upstream_error", route=self._label(proxy), attempt=attempt, error=exc.code)
                     raise
                 except RETRY_ON_NEXT_PROXY as exc:
                     last_error = exc

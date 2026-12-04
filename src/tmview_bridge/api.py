@@ -53,6 +53,7 @@ def handle_request(
     headers = dict(BASE_HEADERS)
     status = 200
     payload: dict[str, Any]
+    request_echo: dict[str, Any] = {}
     try:
         if method.upper() != "GET":
             status, headers["Allow"] = 405, "GET"
@@ -60,6 +61,7 @@ def handle_request(
         elif route == "/search":
             service = get_service()
             query, page = parse_search_params(params, service.settings.max_page)
+            request_echo = {"query": query, "page": page}
             payload = service.search(query, page)
         elif route == "/health":
             payload = get_service().health()
@@ -70,7 +72,8 @@ def handle_request(
             payload = {"error": {"code": "not_found", "message": "Unknown path.", "endpoints": ENDPOINTS}}
     except BridgeError as exc:
         status = exc.status
-        payload = {"error": {"code": exc.code, "message": exc.message}}
+        # e.g. {"query": "nike", "page": 1, "error": {...}, "egress_ip": "...", "fetched_live_at": "..."}
+        payload = {**request_echo, "error": {"code": exc.code, "message": exc.message}, **exc.context}
         if exc.retry_after:
             headers["Retry-After"] = str(exc.retry_after)
     except Exception:  # never leak a stack trace or a secret to the caller
