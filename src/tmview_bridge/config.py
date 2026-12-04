@@ -48,7 +48,10 @@ def load_proxy_urls(env: Mapping[str, str]) -> tuple[str, ...]:
         return urls
     path = (env.get("PROXY_FILE") or "").strip()
     if path:
-        return split_list(Path(path).read_text(encoding="utf-8"))
+        file = Path(path)
+        if not file.is_file():
+            raise ValueError(f"PROXY_FILE {path} does not exist (download your proxy list there, or empty PROXY_FILE)")
+        return split_list(file.read_text(encoding="utf-8"))
     return ()
 
 

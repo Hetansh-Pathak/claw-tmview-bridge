@@ -31,9 +31,11 @@ def main() -> None:
     args = parser.parse_args()
 
     load_dotenv(ROOT / ".env")
-    settings = Settings.from_env()
     if args.direct:
-        settings = dataclasses.replace(settings, proxy_urls=(), require_proxy=False)
+        # No proxy file needed for the direct run.
+        settings = dataclasses.replace(Settings.from_env(proxy_urls=()), require_proxy=False)
+    else:
+        settings = Settings.from_env()
     service = BridgeService(settings)
     route = "direct" if args.direct else f"proxy pool ({len(service.pool)} proxies)"
 
