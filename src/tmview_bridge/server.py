@@ -51,7 +51,11 @@ def make_app(get_service: Callable[[], BridgeService]) -> Callable[..., Iterable
 def main() -> None:
     load_dotenv()
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(message)s")
-    service = BridgeService(Settings.from_env())
+    try:
+        settings = Settings.from_env()
+    except ValueError as exc:
+        raise SystemExit(f"Configuration error: {exc}") from None
+    service = BridgeService(settings)
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "8000"))
     print(f"tmview-live-bridge on http://{host}:{port}  ({len(service.pool)} proxies, rotation={service.settings.rotation})")

@@ -3,7 +3,8 @@
 Hetansh Pathak · CSPIT, CHARUSAT University · 4 December 2026
 
 **Live:** https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/search?q=nike&page=1 ·
-https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/health · **Code:** attached zip
+https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/health · **Code:**
+https://github.com/Hetansh-Pathak/claw-tmview-bridge (also attached as a zip)
 
 **Status, plainly:** `/health` works through a rotating proxy pool. `/search` sends the live
 TMview request through the proxy on every call, but TMview's firewall rejects it. I chose not
@@ -89,5 +90,5 @@ results; 7-day retention.
   search API for EU marks (OAuth, approval-gated; it does not cover the national registers).
 - The 1 s gap is per instance, not global: a shared token bucket would fix that.
 - Datacenter proxies; each search spends one extra IP-echo call (cacheable for static proxies).
-- No live test in CI on purpose (it would send requests to TMview on every push); 35 unit
-  tests use fake transports and synthetic rows.
+- No live test in CI on purpose (it would send requests to TMview on every push); GitHub
+  Actions runs the 35 unit tests (fake transports, synthetic rows) on Python 3.11 to 3.13.

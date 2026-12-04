@@ -1,5 +1,7 @@
 # TMview Live Data Bridge
 
+[![tests](https://github.com/Hetansh-Pathak/claw-tmview-bridge/actions/workflows/tests.yml/badge.svg)](https://github.com/Hetansh-Pathak/claw-tmview-bridge/actions/workflows/tests.yml)
+
 A small API that serves **live** trade mark search results from
 [TMview](https://www.tmdn.org/tmview/) as JSON. Every call fetches from TMview at that
 moment, and every outbound request leaves through a **rotating proxy pool**: never
@@ -19,6 +21,46 @@ from the cloud provider's own IP.
 > web app, and EUIPO's terms opt out of scraping by automated tools. This bridge does not
 > disguise itself to get past that, so today `/search` answers with the rejection (below), not
 > results. The full reasoning is in [`WRITEUP.md`](WRITEUP.md), section b.
+
+## Quick start (about 2 minutes, no accounts needed)
+
+You need Python 3.11 or newer and nothing else: the code uses only the standard library,
+so there is no `pip install`.
+
+**1. Try the deployed service** (no download):
+```
+curl https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/health
+curl "https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/search?q=nike&page=1"
+```
+Or open the two links above in a browser.
+
+**2. Get the code and run the tests** (they never call TMview):
+```
+git clone https://github.com/Hetansh-Pathak/claw-tmview-bridge.git
+cd claw-tmview-bridge
+python -m unittest discover -s tests -t .
+```
+Expected last line: `OK` (35 tests). On macOS and Linux use `python3` if `python` is not found.
+
+**3. Run the service on your machine.** Without a proxy it refuses to call TMview (by design),
+so for a quick try allow direct calls from your own IP:
+
+Windows (PowerShell):
+```powershell
+$env:REQUIRE_PROXY="false"; python run_local.py
+```
+macOS / Linux:
+```bash
+REQUIRE_PROXY=false python3 run_local.py
+```
+Then open http://127.0.0.1:8000/health (shows your own public IP as `egress_ip`) and
+http://127.0.0.1:8000/search?q=nike (one live request to TMview from your IP; today it shows
+the firewall answer described above). Stop the server with Ctrl+C.
+
+**4. With proxies** (as deployed): copy `env.example` to `.env`, put your proxy list in
+`proxies.txt` (one per line, `host:port:user:pass` or `http://user:pass@host:port`; the file is
+git-ignored), set `PROXY_FILE=proxies.txt` in `.env`, and run `python run_local.py`.
+Each call to `/health` then shows the next proxy's exit IP.
 
 ## What the live endpoints return today
 
@@ -126,15 +168,10 @@ proxy providers' download lists use).
 
 ## Run it locally
 
-Python 3.11+ and nothing else (standard library only).
-
-```powershell
-copy env.example .env        # then put your proxies in proxies.txt (git-ignored) or PROXY_URLS
-python run_local.py          # http://127.0.0.1:8000/health
-python -m unittest discover -s tests -t .
-```
-
-The tests use fake transports and synthetic rows: they never call TMview.
+See [Quick start](#quick-start-about-2-minutes-no-accounts-needed) above. Configuration errors
+(for example a `PROXY_FILE` that does not exist) stop the server with one clear line. The
+tests use fake transports and synthetic rows: they never call TMview. GitHub Actions runs
+them on Python 3.11, 3.12 and 3.13 on every push.
 
 ## Deploy to AWS (Lambda + API Gateway)
 
@@ -165,6 +202,8 @@ src/tmview_bridge/
   api.py         routing and input validation
   aws_lambda.py  Lambda handler, proxy list from Secrets Manager
   server.py      local server
+tests/           unit tests (fake transports, synthetic rows; no network)
 template.yaml    AWS SAM template
+.github/workflows/tests.yml  runs the tests on every push
 scripts/evidence.py  direct vs proxy comparison for the write-up (a few requests)
 ```
