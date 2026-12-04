@@ -15,3 +15,6 @@ __pycache__/
 .aws-sam/
 samconfig.toml
 *.zip
+
+# Exported copies (attach to the email; not part of the code)
+*.pdf

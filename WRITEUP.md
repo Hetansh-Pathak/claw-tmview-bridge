@@ -1,5 +1,7 @@
 # TMview Live Data Bridge: write-up
 
+Hetansh Pathak · CSPIT, CHARUSAT University · 4 December 2026
+
 **Live:** https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/search?q=nike&page=1 ·
 https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/health · **Code:** attached zip
 
@@ -80,7 +82,7 @@ results; 7-day retention.
 
 ## e. Limitations, and what I would do next
 
-- **`/search` returns no results**, for the reason in b. The mapping, pagination and response
+- `/search` **returns no results**, for the reason in b. The mapping, pagination and response
   shape are built and unit-tested against TMview's real field names (seen in my browser), but
   not proven end to end from the server. That is the main gap.
 - Next, the legitimate routes: ask EUIPO for permission, or use EUIPO's official Trademark
