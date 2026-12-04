@@ -10,7 +10,9 @@ from the cloud provider's own IP.
 | `GET /search?q=<term>&page=<n>` | Live TMview search ("contains" match), 30 rows a page, `page` defaults to 1 |
 | `GET /health` | `{"status": "ok", "egress_ip": "<proxy exit IP>"}`, found through the same proxy path (does not call TMview) |
 
-Live URL: _added after deployment_ (see `WRITEUP.md`).
+**Live (AWS, ap-southeast-2):**
+- https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/health
+- https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/search?q=nike&page=1
 
 > **Status.** `/health` works through the proxy pool. `/search` sends the real TMview request
 > live on every call, but TMview's firewall (F5) rejects requests that do not come from its own
@@ -18,18 +20,26 @@ Live URL: _added after deployment_ (see `WRITEUP.md`).
 > disguise itself to get past that, so today `/search` answers with the rejection (below), not
 > results. The full reasoning is in [`WRITEUP.md`](WRITEUP.md), section b.
 
-## What `/search` returns today
+## What the live endpoints return today
 
+`GET /health` (three calls in a row, three proxy exit IPs):
+```json
+{"status": "ok", "egress_ip": "191.96.254.138"}
+{"status": "ok", "egress_ip": "198.46.161.42"}
+{"status": "ok", "egress_ip": "64.137.10.153"}
+```
+
+`GET /search?q=nike&page=1` (HTTP 502):
 ```json
 {
   "query": "nike",
   "page": 1,
   "error": {
     "code": "upstream_blocked",
-    "message": "TMview's firewall rejected the request (support ID 2174310248258569366). This bridge does not disguise its requests to get past it."
+    "message": "TMview's firewall rejected the request (support ID 16866655629950193332). This bridge does not disguise its requests to get past it."
   },
-  "egress_ip": "<proxy exit IP>",
-  "fetched_live_at": "2026-12-04T08:15:02.123Z"
+  "egress_ip": "104.164.49.38",
+  "fetched_live_at": "2026-12-04T09:45:00.494Z"
 }
 ```
 
@@ -58,7 +68,7 @@ GET /search?q=nike&page=1
     }
   ],
   "egress_ip": "<proxy exit IP>",
-  "fetched_live_at": "2026-12-04T08:15:02.123Z"
+  "fetched_live_at": "<ISO timestamp>"
 }
 ```
 (`results` shortened to one row. The values are what TMview's JSON held for "nike" in my
@@ -132,15 +142,16 @@ Needs the AWS CLI and AWS SAM CLI, signed in to your AWS account.
 
 ```powershell
 # 1. Put the proxy list in Secrets Manager (from the git-ignored file; it never enters the repo)
-aws secretsmanager create-secret --region eu-central-1 --name tmview-bridge/proxies --secret-string file://proxies.txt
+aws secretsmanager create-secret --region ap-southeast-2 --name tmview-bridge/proxies --secret-string file://proxies.txt
 
 # 2. Deploy (prints ApiUrl, SearchExample and HealthUrl)
-sam deploy --guided --region eu-central-1 --stack-name tmview-bridge --resolve-s3 --capabilities CAPABILITY_IAM --parameter-overrides ProxySecretArn=<ARN printed by step 1>
+sam deploy --region ap-southeast-2 --stack-name tmview-bridge --resolve-s3 --capabilities CAPABILITY_IAM --parameter-overrides ProxySecretArn=<ARN printed by step 1>
 ```
 
 `template.yaml` creates the HTTP API (rate limited), the function (Python 3.13, arm64,
 29 s timeout), a role that may read only that one secret, and a 7-day log group.
-Region `eu-central-1` is close to TMview's servers in the EU.
+Any region works. Mine is `ap-southeast-2` because my new AWS account allows only that one;
+`eu-central-1` would be closer to TMview's servers in the EU.
 
 ## Layout
 

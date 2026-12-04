@@ -1,6 +1,7 @@
 # TMview Live Data Bridge: write-up
 
-**Live:** `⟨TO FILL: https://…/search?q=nike&page=1⟩` · `⟨TO FILL: https://…/health⟩` · **Code:** `⟨TO FILL⟩`
+**Live:** https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/search?q=nike&page=1 ·
+https://fn0u0sjrre.execute-api.ap-southeast-2.amazonaws.com/health · **Code:** attached zip
 
 **Status, plainly:** `/health` works through a rotating proxy pool. `/search` sends the live
 TMview request through the proxy on every call, but TMview's firewall rejects it. I chose not
@@ -60,18 +61,19 @@ container; each inbound request uses ONE proxy for the session GET, the search a
 connect rests 60 s and the request tries one other proxy. Nothing else is retried: not a
 firewall block (another IP gets the same answer), not a 429 (rotating around a rate limit is
 dodging it; we return 503 + `Retry-After`), not a 5xx. With no proxy the service refuses to
-call TMview at all. **Evidence:** three `/health` calls in a row exited from `104.239.107.47`,
-`23.27.208.120` and `45.38.107.97`. The same search sent direct from home (egress `152.59.x.x`)
-and via the pool (egress `104.164.49.38`) was rejected the same way (support IDs
-…258569366 and …264530129): the block is about the client, not the IP.
+call TMview at all. **Evidence:** three calls in a row to the deployed `/health` left AWS from
+`191.96.254.138`, `198.46.161.42` and `64.137.10.153`. The same search sent direct from home
+(egress `152.59.x.x`) and via the pool (egress `104.164.49.38`) was rejected the same way
+(support IDs …258569366 and …264530129): the block is about the client, not the IP.
 
 ## d. Deployment and secrets
 
 AWS Lambda (Python 3.13, arm64, standard library only) behind an API Gateway HTTP API,
-defined in `template.yaml` (SAM), eu-central-1 (near TMview). The proxy list lives in
+defined in `template.yaml` (SAM), in ap-southeast-2 (the one region my new AWS account allows;
+eu-central-1 would sit nearer TMview). The proxy list lives in
 **Secrets Manager**; the function's role may read only that secret, once per container.
 Nothing secret is in the repo (`.env`, `proxies*.txt` git-ignored) or in plain environment
-variables; logs show a proxy only as `host:port`. Politeness in layers: API Gateway throttle
+variables; logs show a proxy only as `host:port` (checked in CloudWatch after deploying). Politeness in layers: API Gateway throttle
 (2 req/s, burst 5), ≥1 s between TMview requests per instance, one attempt per call, page
 size 30 like the UI, only needed fields, gzip, session reuse. Logs keep no query text or
 results; 7-day retention.
